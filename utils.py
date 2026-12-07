@@ -233,12 +233,20 @@ def prepare_backstage_data(
     return prepared_data, detected_columns
 # Barème général des créateurs
 CREATOR_RATES = {
-    5: 0.005,
+    4: 0.005,
     7: 0.010,
     9: 0.015,
+    11: 0.018,
     13: 0.020,
     15: 0.025,
 }
+CREATOR_LEVELS = tuple(CREATOR_RATES)
+
+
+def normalize_creator_level(level: int) -> int:
+    """Le palier historique 5 % utilisait le même taux que le premier palier."""
+    level = int(level)
+    return 4 if level == 5 else level
 
 
 def calculate_creator_rewards(
@@ -250,7 +258,10 @@ def calculate_creator_rewards(
     """
     result = dataframe.copy()
 
-    creator_rate = CREATOR_RATES.get(creator_level, 0.0)
+    creator_level = normalize_creator_level(creator_level)
+    if creator_level not in CREATOR_RATES:
+        raise ValueError(f"Palier Créateurs non configuré : {creator_level} %")
+    creator_rate = CREATOR_RATES[creator_level]
 
     rewards = []
     base_rates = []
@@ -351,11 +362,9 @@ def calculate_creator_rewards(
         else:
             activity_bonus = 0.0
 
-        raw_reward = diamonds * (
-            base_rate + activity_bonus
-        )
-
-        final_reward = floor_to_hundred(raw_reward)
+        # Travail en points de base : pas d'arrondi flottant à une centaine exacte.
+        rate_basis_points = round((base_rate + activity_bonus) * 10_000)
+        final_reward = (diamonds * rate_basis_points // 1_000_000) * 100
 
         rewards.append(final_reward)
         base_rates.append(base_rate)
@@ -371,6 +380,21 @@ def calculate_creator_rewards(
     result["Compté hiérarchie"] = hierarchy_eligibility
 
     return result
+
+
+def refresh_cached_creator_rewards(dataframe: pd.DataFrame, creator_level: int):
+    """Actualise les montants sans écraser les choix manuels de la session."""
+    result = calculate_creator_rewards(dataframe, creator_level)
+    result["Rémunération calculée 💎"] = result["Rémunération 💎"]
+    if "Inclure rémunération créateur" in result.columns:
+        result["Rémunération 💎"] = result["Rémunération 💎"].where(
+            result["Inclure rémunération créateur"].eq("Oui"), 0
+        )
+    else:
+        result["Inclure rémunération créateur"] = "Oui"
+    return result
+
+
 # Barème général des consultants
 CONSULTANT_RATES = {
     5: 0.010,

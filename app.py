@@ -29,9 +29,12 @@ import utils as rewards_utils
 importlib.reload(rewards_utils)
 
 from utils import (
+    CREATOR_LEVELS,
     calculate_consultant_rewards,
     calculate_creator_rewards,
+    normalize_creator_level,
     prepare_backstage_data,
+    refresh_cached_creator_rewards,
 )
 import tournaments_v2 as tournaments_engine
 
@@ -3998,6 +4001,27 @@ if (
         st.session_state.pop(editor_key, None)
 
 
+# Recalculer une session ouverte avant le correctif sans effacer le suivi
+# ni réinclure les créateurs décochés.
+if not st.session_state.get("creator_rate_table_20261207"):
+    cached_creator_results = st.session_state.get("creator_results")
+    current_creator_signature = (
+        st.session_state.backstage_filename,
+        st.session_state.creator_level,
+    )
+    if (
+        isinstance(cached_creator_results, pd.DataFrame)
+        and st.session_state.get("creator_signature") == current_creator_signature
+    ):
+        refreshed = refresh_cached_creator_rewards(
+            cached_creator_results, st.session_state.creator_level
+        )
+        if "Mode paiement" in refreshed.columns:
+            refreshed = add_invoice_amount_column(financial_columns(refreshed))
+        st.session_state.creator_results = refreshed
+    st.session_state.creator_rate_table_20261207 = True
+
+
 st.sidebar.markdown(
     """
     <div class="pc-sidebar-brand">
@@ -5732,9 +5756,9 @@ elif page == "⚙️ Paramètres":
         with right:
             creator_level = st.selectbox(
                 "Palier Créateurs atteint",
-                [4, 7, 9, 11, 13, 15],
-                index=[4, 7, 9, 11, 13, 15].index(
-                    int(st.session_state.creator_level)
+                CREATOR_LEVELS,
+                index=CREATOR_LEVELS.index(
+                    normalize_creator_level(st.session_state.creator_level)
                 ),
                 disabled=parameters_locked,
             )
@@ -6644,13 +6668,6 @@ elif page == "💎 Créateurs":
         },
         key="creator_payment_editor",
     )
-    show_excel_download(
-        edited_payment_table,
-        table_name="paiements_createurs",
-        sheet_name="Paiements créateurs",
-        key="download_creator_payments",
-    )
-
     creator_results["Mode paiement"] = edited_payment_table["Mode paiement"].to_numpy()
     creator_results["Inclure rémunération créateur"] = edited_payment_table[
         "Inclure rémunération créateur"
@@ -6664,6 +6681,12 @@ elif page == "💎 Créateurs":
     creator_results = financial_columns(creator_results)
     creator_results = add_invoice_amount_column(creator_results)
     st.session_state.creator_results = creator_results
+    show_excel_download(
+        creator_results[payment_table.columns],
+        table_name="paiements_createurs",
+        sheet_name="Paiements créateurs",
+        key="download_creator_payments",
+    )
 
     if st.button(
         "💾 Enregistrer les modes de paiement des créateurs",
