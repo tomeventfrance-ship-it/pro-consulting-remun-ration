@@ -265,9 +265,15 @@ class DirectorGroupTests(unittest.TestCase):
         database, connect = self.attach_database()
         with self.assertRaises(PermissionError):
             self.functions["save_director_group_assignments"](
-                "test-database", {MAX_EMAIL: MAX_GROUPS}, MAX_EMAIL
+                "test-database", {MAX_EMAIL: MAX_GROUPS}, BIKER_EMAIL
             )
         connect.assert_not_called()
+
+    def test_max_has_admin_workspace_and_can_assign_groups(self):
+        database, _ = self.attach_database()
+        self.assertEqual(self.functions["BASE_AUTHORIZED_USERS"][MAX_EMAIL]["admin_workspace"], ADMIN_EMAIL)
+        self.functions["save_director_group_assignments"]("test-database", {MAX_EMAIL: MAX_GROUPS}, MAX_EMAIL)
+        self.assertTrue(database.committed)
 
     def test_widget_callback_queues_groups_and_keeps_financial_drafts(self):
         session = FakeSessionState({

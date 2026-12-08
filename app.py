@@ -3125,6 +3125,7 @@ BASE_AUTHORIZED_USERS = {
     "melvynschmidt2013@gmail.com": {
         "name": "Max",
         "role": "director",
+        "admin_workspace": "tomeventfrance@gmail.com",
         "direction": "Direction Max",
     },
     "moon441330@gmail.com": {
@@ -3311,8 +3312,8 @@ def active_director_profiles(authorized_users):
 def update_authorization_scope(database_url, scope, updated_by, update_payload):
     """Verrouille les accès et les affectations pendant une modification."""
     admin_access = BASE_AUTHORIZED_USERS.get(normalize_email(updated_by), {})
-    if admin_access.get("role") != "admin":
-        raise PermissionError("Seul le fondateur peut gérer les accès.")
+    if admin_access.get("role") != "admin" and not admin_access.get("admin_workspace"):
+        raise PermissionError("Un accès administrateur est nécessaire.")
 
     scopes = (collaborator_access_scope(), director_management_scope())
     if scope not in scopes:
@@ -3342,6 +3343,11 @@ def update_authorization_scope(database_url, scope, updated_by, update_payload):
                 payloads[locked_scope] = (
                     json.loads(row[0]) if isinstance(row[0], str) else dict(row[0])
                 )
+
+            if admin_access.get("admin_workspace") and not build_collaborator_directory(
+                payloads
+            )[normalize_email(updated_by)]["active"]:
+                raise PermissionError("Cet accès administrateur est désactivé.")
 
             payload = update_payload(payloads)
             payload["saved_at"] = datetime.now(ZoneInfo("Europe/Paris")).isoformat(
@@ -3801,9 +3807,11 @@ if current_user_access is None:
     )
     st.stop()
 
-current_user_role = current_user_access["role"]
+admin_workspace = current_user_access.get("admin_workspace")
+workspace_email = admin_workspace or current_user_email
+current_user_role = "admin" if admin_workspace else current_user_access["role"]
 current_user_name = current_user_access["name"]
-current_user_direction = current_user_access["direction"]
+current_user_direction = "Administration générale" if admin_workspace else current_user_access["direction"]
 current_user_groups = list(current_user_access.get("groups", []))
 
 # Streamlit peut conserver la même session après une déconnexion. On efface
@@ -3843,14 +3851,14 @@ persistent_settings_error = None
 
 if persistent_settings_available:
     try:
-        settings_session_key = f"settings:{current_user_email}"
+        settings_session_key = f"settings:{workspace_email}"
         if (
             st.session_state.get("persistent_settings_loaded_for")
             != settings_session_key
         ):
             apply_persistent_settings(
                 database_url,
-                current_user_email,
+                workspace_email,
             )
             st.session_state.persistent_settings_loaded_for = (
                 settings_session_key
@@ -3910,7 +3918,7 @@ if payment_preferences_first_load:
             try:
                 saved_payment_preferences = load_persistent_scope(
                     database_url,
-                    payment_preferences_scope(current_user_email),
+                    payment_preferences_scope(workspace_email),
                 )
             except Exception:
                 pass
@@ -3920,7 +3928,7 @@ if payment_preferences_first_load:
     st.session_state.payment_preferences_loaded_for = current_user_email
 
 if persistent_settings_available:
-    backstage_session_key = backstage_import_scope(current_user_email)
+    backstage_session_key = backstage_import_scope(workspace_email)
     if (
         st.session_state.get("persistent_backstage_loaded_for")
         != backstage_session_key
@@ -4304,9 +4312,9 @@ elif page == "💬 Chat collectif":
 
     @fragment_decorator
     def render_collective_chat_messages():
-        if current_user_role != "admin":
+        if current_user_role != "admin" or admin_workspace:
             active_users, _ = build_authorized_users(database_url, refresh=True)
-            if active_users.get(current_user_email, {}).get("role") != current_user_role:
+            if active_users.get(current_user_email, {}).get("role") != current_user_access["role"]:
                 st.rerun()
                 return
         try:
@@ -5470,7 +5478,7 @@ elif page == "📥 Import Backstage":
                         if persistent_settings_available:
                             delete_persistent_scopes(
                                 database_url,
-                                [backstage_import_scope(current_user_email)],
+                                [backstage_import_scope(workspace_email)],
                             )
                         clear_backstage_session()
                         st.session_state.backstage_delete_generation = (
@@ -5576,7 +5584,7 @@ elif page == "📥 Import Backstage":
                             database_url,
                             {
                                 backstage_import_scope(
-                                    current_user_email
+                                    workspace_email
                                 ): {
                                     "filename": uploaded_file.name,
                                     "file_digest": uploaded_digest,
@@ -5595,7 +5603,7 @@ elif page == "📥 Import Backstage":
                             current_user_email,
                         )
                         st.session_state.persistent_backstage_loaded_for = (
-                            backstage_import_scope(current_user_email)
+                            backstage_import_scope(workspace_email)
                         )
                         st.success(
                             "☁️ Le nouvel export remplace l’ancien et est "
@@ -5848,7 +5856,7 @@ elif page == "⚙️ Paramètres":
 
         if persistent_settings_available:
             scopes_to_save = {
-                branch_settings_scope(current_user_email): {
+                branch_settings_scope(workspace_email): {
                     key: st.session_state[key]
                     for key in BRANCH_PARAMETER_KEYS
                 }
@@ -6060,7 +6068,7 @@ elif page == "🛡️ Administration":
                 save_persistent_scopes(
                     database_url,
                     {
-                        exclusions_scope(current_user_email): {
+                        exclusions_scope(workspace_email): {
                             "rows": cleaned_exclusions,
                             "saved_at": datetime.now().isoformat(
                                 timespec="seconds"
@@ -8643,7 +8651,7 @@ elif page == "💰 Bénéfice agence":
                 save_persistent_scopes(
                     database_url,
                     {
-                        branch_settings_scope(current_user_email): {
+                        branch_settings_scope(workspace_email): {
                             key: st.session_state[key]
                             for key in BRANCH_PARAMETER_KEYS
                         }
